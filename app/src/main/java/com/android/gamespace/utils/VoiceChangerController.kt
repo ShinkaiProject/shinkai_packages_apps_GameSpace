@@ -24,19 +24,17 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.os.Process
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.android.gamespace.data.AppSettings
 import com.android.gamespace.data.VoicePreset
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -50,8 +48,6 @@ class VoiceChangerController @Inject constructor(
     private val audioManager by lazy {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _activePreset = MutableStateFlow(VoicePreset.ORIGINAL)
     val activePreset: StateFlow<VoicePreset> = _activePreset.asStateFlow()
@@ -68,7 +64,8 @@ class VoiceChangerController @Inject constructor(
     private var activePackageName: String? = null
     private var activeTargetUid: Int = 0
     private var pausedForCall: Boolean = false
-    private var previewJob: Job? = null
+    private val previewRunning = AtomicBoolean(false)
+    private var previewThread: Thread? = null
 
     fun onGameStart(packageName: String) {
         activePackageName = packageName
@@ -132,10 +129,11 @@ class VoiceChangerController @Inject constructor(
     }
 
     fun startMicPreview() {
-        if (_isPreviewing.value) return
+        if (!previewRunning.compareAndSet(false, true)) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
+            previewRunning.set(false)
             Log.w(TAG, "RECORD_AUDIO permission not granted; cannot start mic preview")
             return
         }
@@ -144,10 +142,12 @@ class VoiceChangerController @Inject constructor(
         _previewRemainingSeconds.value = PREVIEW_DURATION_SEC
         _previewLevel.value = 0f
 
-        previewJob?.cancel()
-        previewJob = scope.launch {
+        previewThread = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             var recorder: AudioRecord? = null
             var track: AudioTrack? = null
+            var aec: AcousticEchoCanceler? = null
+            var ns: NoiseSuppressor? = null
             try {
                 pushPreviewParameter(true)
 
@@ -163,20 +163,46 @@ class VoiceChangerController @Inject constructor(
                 )
                 if (minRecBuf <= 0 || minPlayBuf <= 0) {
                     Log.e(TAG, "Invalid audio buffer sizes: rec=$minRecBuf play=$minPlayBuf")
-                    return@launch
+                    return@Thread
                 }
 
-                val chunkSamples = PREVIEW_SAMPLE_RATE / 50 // 20 ms chunks
-                val recBufSize = maxOf(minRecBuf, chunkSamples * 2 * 2)
-                val playBufSize = maxOf(minPlayBuf, chunkSamples * 2 * 2)
+                // 20 ms chunks with generous 4x-8x ring buffers to prevent underruns under game load.
+                val chunkSamples = PREVIEW_SAMPLE_RATE / 50
+                val recBufSize = maxOf(minRecBuf * 4, chunkSamples * 2 * 8)
+                val playBufSize = maxOf(minPlayBuf * 4, chunkSamples * 2 * 8)
 
                 recorder = AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                     PREVIEW_SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
                     recBufSize,
                 )
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                    recorder.release()
+                    recorder = AudioRecord(
+                        MediaRecorder.AudioSource.MIC,
+                        PREVIEW_SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        recBufSize,
+                    )
+                }
+
+                if (recorder.state == AudioRecord.STATE_INITIALIZED) {
+                    val sessionId = recorder.audioSessionId
+                    if (AcousticEchoCanceler.isAvailable()) {
+                        runCatching {
+                            aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                        }
+                    }
+                    if (NoiseSuppressor.isAvailable()) {
+                        runCatching {
+                            ns = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                        }
+                    }
+                }
+
                 track = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
@@ -199,7 +225,7 @@ class VoiceChangerController @Inject constructor(
                     track.state != AudioTrack.STATE_INITIALIZED
                 ) {
                     Log.e(TAG, "Failed to initialize AudioRecord or AudioTrack for preview")
-                    return@launch
+                    return@Thread
                 }
 
                 val buffer = ShortArray(chunkSamples)
@@ -207,42 +233,71 @@ class VoiceChangerController @Inject constructor(
                 val endTimeMs = startTimeMs + (PREVIEW_DURATION_SEC * 1000L)
 
                 recorder.startRecording()
+
+                // Pre-fill 2 chunks (~40 ms) before starting playback to create a jitter cushion
+                // and avoid initial underrun crackles.
+                val prefillSilence = ShortArray(chunkSamples)
+                track.write(prefillSilence, 0, prefillSilence.size, AudioTrack.WRITE_BLOCKING)
+                track.write(prefillSilence, 0, prefillSilence.size, AudioTrack.WRITE_BLOCKING)
                 track.play()
 
-                while (isActive && System.currentTimeMillis() < endTimeMs) {
-                    val read = recorder.read(buffer, 0, buffer.size)
+                var firstChunk = true
+                var uiCounter = 0
+
+                while (previewRunning.get() && System.currentTimeMillis() < endTimeMs) {
+                    val read = recorder.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                     if (read > 0) {
-                        track.write(buffer, 0, read)
-                        var peak = 0
-                        for (i in 0 until read) {
-                            val sample = abs(buffer[i].toInt())
-                            if (sample > peak) peak = sample
+                        if (firstChunk) {
+                            // 10 ms linear fade-in on first captured chunk to prevent start pop.
+                            val ramp = minOf(read, PREVIEW_SAMPLE_RATE / 100)
+                            for (i in 0 until ramp) {
+                                buffer[i] = ((buffer[i].toInt() * i) / ramp).toShort()
+                            }
+                            firstChunk = false
                         }
-                        _previewLevel.value = (peak / 32768f).coerceIn(0f, 1f)
+                        val written = track.write(buffer, 0, read, AudioTrack.WRITE_BLOCKING)
+                        if (written < 0) {
+                            break
+                        }
+
+                        // Throttle UI level/countdown updates to reduce Compose recomposition jitter.
+                        if ((uiCounter++ and 1) == 0) {
+                            var peak = 0
+                            for (i in 0 until read step 2) {
+                                val sample = abs(buffer[i].toInt())
+                                if (sample > peak) peak = sample
+                            }
+                            _previewLevel.value = (peak / 32768f).coerceIn(0f, 1f)
+                            val remainingMs = (endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                            _previewRemainingSeconds.value = ceil(remainingMs / 1000.0).toInt()
+                        }
                     } else if (read < 0) {
                         break
                     }
-                    val remainingMs = (endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L)
-                    _previewRemainingSeconds.value = ceil(remainingMs / 1000.0).toInt()
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error during voice changer mic preview", e)
             } finally {
+                runCatching { aec?.release() }
+                runCatching { ns?.release() }
                 runCatching { recorder?.stop() }
                 runCatching { recorder?.release() }
+                runCatching { track?.pause() }
+                runCatching { track?.flush() }
                 runCatching { track?.stop() }
                 runCatching { track?.release() }
                 pushPreviewParameter(false)
+                previewRunning.set(false)
                 _isPreviewing.value = false
                 _previewRemainingSeconds.value = 0
                 _previewLevel.value = 0f
             }
-        }
+        }, "VoiceChangerPreview").apply { start() }
     }
 
     fun stopMicPreview() {
-        previewJob?.cancel()
-        previewJob = null
+        previewRunning.set(false)
+        previewThread = null
         if (_isPreviewing.value) {
             _isPreviewing.value = false
             _previewRemainingSeconds.value = 0
