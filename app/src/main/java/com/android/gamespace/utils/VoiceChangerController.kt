@@ -52,6 +52,9 @@ class VoiceChangerController @Inject constructor(
     private val _activePreset = MutableStateFlow(VoicePreset.ORIGINAL)
     val activePreset: StateFlow<VoicePreset> = _activePreset.asStateFlow()
 
+    private val _neuralEnabled = MutableStateFlow(appSettings.neuralVoiceEnabled)
+    val neuralEnabled: StateFlow<Boolean> = _neuralEnabled.asStateFlow()
+
     private val _isPreviewing = MutableStateFlow(false)
     val isPreviewing: StateFlow<Boolean> = _isPreviewing.asStateFlow()
 
@@ -90,6 +93,14 @@ class VoiceChangerController @Inject constructor(
         }
         if (!pausedForCall) {
             pushAudioParameters(mode = preset.id, uid = activeTargetUid)
+        }
+    }
+
+    fun setNeuralEnabled(enabled: Boolean) {
+        _neuralEnabled.value = enabled
+        appSettings.neuralVoiceEnabled = enabled
+        if (!pausedForCall) {
+            pushAudioParameters(mode = _activePreset.value.id, uid = activeTargetUid)
         }
     }
 
@@ -313,6 +324,7 @@ class VoiceChangerController @Inject constructor(
     private fun pushAudioParameters(mode: Int, uid: Int, preview: Boolean? = null) {
         val params = buildString {
             append("$PARAM_MODE=$mode;$PARAM_UID=$uid")
+            append(";$PARAM_NEURAL=${if (_neuralEnabled.value) 1 else 0}")
             if (preview != null) {
                 append(";$PARAM_PREVIEW=${if (preview) 1 else 0}")
             }
@@ -337,6 +349,7 @@ class VoiceChangerController @Inject constructor(
         private const val PARAM_MODE = "voice_changer_mode"
         private const val PARAM_UID = "voice_changer_uid"
         private const val PARAM_PREVIEW = "voice_changer_preview"
+        private const val PARAM_NEURAL = "voice_changer_neural"
         private const val PREVIEW_SAMPLE_RATE = 48000
         const val PREVIEW_DURATION_SEC = 10
     }

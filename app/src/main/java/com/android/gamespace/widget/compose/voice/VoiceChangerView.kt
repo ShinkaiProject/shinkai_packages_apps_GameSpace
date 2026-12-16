@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,6 +62,7 @@ fun VoiceChangerView(
     modifier: Modifier = Modifier,
 ) {
     val activePreset by controller.activePreset.collectAsStateWithLifecycle()
+    val neuralEnabled by controller.neuralEnabled.collectAsStateWithLifecycle()
     val isPreviewing by controller.isPreviewing.collectAsStateWithLifecycle()
     val remainingSec by controller.previewRemainingSeconds.collectAsStateWithLifecycle()
     val micLevel by controller.previewLevel.collectAsStateWithLifecycle()
@@ -131,6 +133,44 @@ fun VoiceChangerView(
                     repeat(3 - rowPresets.size) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
+                }
+            }
+        }
+
+        // Optional Neural Voice Conversion (ONNX 1:1) toggle for Girl (jf_alpha) & Woman (af_heart)
+        if (activePreset == VoicePreset.GIRL || activePreset == VoicePreset.WOMAN) {
+            GameSpaceCard(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.voice_changer_neural_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(R.string.voice_changer_neural_summary),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = neuralEnabled,
+                        onCheckedChange = { controller.setNeuralEnabled(it) },
+                    )
                 }
             }
         }

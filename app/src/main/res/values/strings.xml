@@ -289,5 +289,7 @@
    <string name="voice_changer_reset">Reset</string>
    <string name="voice_changer_remember_title">Remember voice preset</string>
    <string name="voice_changer_remember_summary">Automatically restore each game\'s last selected voice preset</string>
+   <string name="voice_changer_neural_title">AI Neural Voice (1:1)</string>
+   <string name="voice_changer_neural_summary">Use ONNX model (af_heart / jf_alpha) when installed, auto-fallback to DSP</string>
    <string name="per_app_voice_preset_title">Default voice preset</string>
 </resources>

@@ -265,5 +265,7 @@
     <string name="voice_changer_reset">Atur Ulang</string>
     <string name="voice_changer_remember_title">Ingat preset suara</string>
     <string name="voice_changer_remember_summary">Pulihkan otomatis preset suara terakhir untuk setiap game</string>
+    <string name="voice_changer_neural_title">Suara AI Neural (1:1)</string>
+    <string name="voice_changer_neural_summary">Gunakan model ONNX (af_heart / jf_alpha) jika terpasang, fallback otomatis ke DSP</string>
     <string name="per_app_voice_preset_title">Preset suara bawaan</string>
 </resources>

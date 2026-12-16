@@ -115,6 +115,10 @@ class AppSettings @Inject constructor(private val context: Context) {
         get() = db.getBoolean(KEY_REMEMBER_VOICE_PRESET, true)
         set(value) = db.edit().putBoolean(KEY_REMEMBER_VOICE_PRESET, value).apply()
 
+    var neuralVoiceEnabled: Boolean
+        get() = db.getBoolean(KEY_NEURAL_VOICE_ENABLED, false)
+        set(value) = db.edit().putBoolean(KEY_NEURAL_VOICE_ENABLED, value).apply()
+
     fun getVoicePresetFor(packageName: String): Int =
         db.getInt("$KEY_VOICE_PRESET_PREFIX$packageName", VoicePreset.ORIGINAL.id)
 
@@ -141,6 +145,7 @@ class AppSettings @Inject constructor(private val context: Context) {
         const val KEY_DISPLAY_CUSTOM_PRESETS = "gamespace_display_custom_presets"
         const val DEFAULT_DISPLAY_PRESET = "standard"
         const val KEY_REMEMBER_VOICE_PRESET = "gamespace_remember_voice_preset"
+        const val KEY_NEURAL_VOICE_ENABLED = "gamespace_neural_voice_enabled"
         const val KEY_VOICE_PRESET_PREFIX = "gamespace_voice_preset_"
     }
 }
