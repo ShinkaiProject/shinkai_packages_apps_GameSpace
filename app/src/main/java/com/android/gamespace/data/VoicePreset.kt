@@ -21,20 +21,23 @@ import com.android.gamespace.R
 
 enum class VoicePreset(
     val id: Int,
+    val miSoundMode: String,
     @StringRes val labelRes: Int,
     @DrawableRes val iconRes: Int,
 ) {
-    ORIGINAL(0, R.string.voice_preset_original, R.drawable.ic_voice_original),
-    GIRL(1, R.string.voice_preset_girl, R.drawable.ic_voice_girl),
-    WOMAN(2, R.string.voice_preset_woman, R.drawable.ic_voice_woman),
-    MAN(3, R.string.voice_preset_man, R.drawable.ic_voice_man),
-    ROBOT(4, R.string.voice_preset_robot, R.drawable.ic_voice_robot),
-    CARTOON(5, R.string.voice_preset_cartoon, R.drawable.ic_voice_cartoon);
+    ORIGINAL(0, "original", R.string.voice_preset_original, R.drawable.ic_voice_original),
+    GIRL(1, "loli", R.string.voice_preset_girl, R.drawable.ic_voice_girl),
+    WOMAN(2, "lady", R.string.voice_preset_woman, R.drawable.ic_voice_woman),
+    MAN(3, "men", R.string.voice_preset_man, R.drawable.ic_voice_man),
+    ROBOT(4, "robot", R.string.voice_preset_robot, R.drawable.ic_voice_robot),
+    CARTOON(5, "cartoon", R.string.voice_preset_cartoon, R.drawable.ic_voice_cartoon);
 
     val isActive: Boolean
         get() = this != ORIGINAL
 
     companion object {
         fun fromId(id: Int): VoicePreset = entries.firstOrNull { it.id == id } ?: ORIGINAL
+        fun fromMiSoundMode(mode: String?): VoicePreset =
+            entries.firstOrNull { it.miSoundMode == mode } ?: ORIGINAL
     }
 }

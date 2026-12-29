@@ -311,16 +311,30 @@ class VoiceChangerController @Inject constructor(
     }.getOrDefault(0)
 
     private fun pushAudioParameters(mode: Int, uid: Int, preview: Boolean? = null) {
-        val params = buildString {
-            append("$PARAM_MODE=$mode;$PARAM_UID=$uid")
-            if (preview != null) {
-                append(";$PARAM_PREVIEW=${if (preview) 1 else 0}")
-            }
-        }
+        val preset = VoicePreset.fromId(mode)
+        val pkgName = activePackageName.orEmpty()
         runCatching {
-            audioManager.setParameters(params)
+            // Send MIUI Security / MiSound voice changer protocol (matching security.apk I1.s/I1.r)
+            // so both Xiaomi vendor Audio HAL (MiSound) and AudioFlinger VoiceChanger handle it.
+            if (preset.isActive) {
+                audioManager.setParameters(
+                    "$PARAM_MISOUND_SWITCH=on;$PARAM_MISOUND_MODE=${preset.miSoundMode}"
+                )
+            } else {
+                audioManager.setParameters("$PARAM_MISOUND_SWITCH=off;")
+            }
+            audioManager.setParameters("$PARAM_MISOUND_PACKAGE=$pkgName")
+            audioManager.setParameters("$PARAM_MISOUND_UID=$uid")
+
+            val afParams = buildString {
+                append("$PARAM_MODE=$mode;$PARAM_UID=$uid")
+                if (preview != null) {
+                    append(";$PARAM_PREVIEW=${if (preview) 1 else 0}")
+                }
+            }
+            audioManager.setParameters(afParams)
         }.onFailure {
-            Log.e(TAG, "Failed to apply voice changer parameters: $params", it)
+            Log.e(TAG, "Failed to apply voice changer parameters: mode=$mode uid=$uid", it)
         }
     }
 
@@ -337,6 +351,10 @@ class VoiceChangerController @Inject constructor(
         private const val PARAM_MODE = "voice_changer_mode"
         private const val PARAM_UID = "voice_changer_uid"
         private const val PARAM_PREVIEW = "voice_changer_preview"
+        private const val PARAM_MISOUND_SWITCH = "misound_voice_change_switch"
+        private const val PARAM_MISOUND_MODE = "misound_voice_change_mode"
+        private const val PARAM_MISOUND_PACKAGE = "misound_voice_change_pcakge"
+        private const val PARAM_MISOUND_UID = "misound_voice_change_uid"
         private const val PREVIEW_SAMPLE_RATE = 48000
         const val PREVIEW_DURATION_SEC = 10
     }
